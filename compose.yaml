@@ -4,7 +4,7 @@ services:
     user: "${PAGER_UID:?Set PAGER_UID}:${PAGER_GID:?Set PAGER_GID}"
     command: ["python", "-u", "-B", "server.py", "--container"]
     environment:
-      PAGER_MODE: ${PAGER_MODE:-mock}
+      PAGER_MODE: ${PAGER_MODE:-live}
       PAGER_PROVIDER: ${PAGER_PROVIDER:-routerai}
       ROUTERAI_MODEL: ${ROUTERAI_MODEL:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}

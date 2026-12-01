@@ -75,14 +75,20 @@ def prepare(args):
     print(f"Прошивка настроена на http://{host}:8787/ask. Резервные копии в папке скетча.")
 
 
-def api_key(_args):
+def api_key(args):
     path = ROOT / "secrets" / "api_key"
     if not path.is_file() or not sys.stdin.isatty():
-        raise ValueError("Запустите в интерактивном терминале после подготовки проекта.")
-    secret = getpass.getpass("Ключ выбранного провайдера (ввод скрыт): ").strip()
+        raise ValueError("Сначала выполните prepare. Команда требует интерактивный терминал.")
+    secret = getpass.getpass(f"Ключ {args.provider} (ввод скрыт): ").strip()
     if not secret or not all(33 <= ord(c) <= 126 for c in secret):
         raise ValueError("Ожидается API-ключ без пробелов.")
     private_write(path, secret + "\n")
+
+    env = ROOT / ".env"
+    settings = env.read_text(encoding="utf-8") if env.exists() else ""
+    settings = re.sub(r"(?m)^PAGER_MODE=.*\n?", "", settings)
+    settings = re.sub(r"(?m)^PAGER_PROVIDER=.*\n?", "", settings)
+    private_write(env, f"PAGER_MODE=live\nPAGER_PROVIDER={args.provider}\n" + settings)
 
 
 def main():
@@ -93,6 +99,7 @@ def main():
     init.add_argument("firmware", type=Path)
     init.set_defaults(run=prepare)
     key = commands.add_parser("api-key")
+    key.add_argument("--provider", choices=("routerai", "openai"), default="routerai")
     key.set_defaults(run=api_key)
     args = parser.parse_args()
     try:
