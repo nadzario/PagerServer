@@ -1,67 +1,109 @@
 # AI Pager на VPS в Docker
 
-Плата отправляет снимки на HTTP-порт 8787, а отчёты на HTTP-порт 8788. Один контейнер Python принимает оба запроса. Для платы достаточно IPv4 VPS или DNS-имени. Настройки Wi-Fi остаются в прошивке на компьютере.
+Сервер принимает фото по HTTP на порту 8787 и диагностические отчёты на порту 8788. Он передаёт изображение выбранной модели и возвращает ответ на дисплей. Команды ниже рассчитаны на Arch Linux и обычный Linux.
 
-## 1. Подготовьте VPS
+HTTP не шифрует фото и токены устройства. Для подключения через интернет ограничьте доступ к портам 8787 и 8788 публичным IP вашей домашней сети в firewall VPS. Для мобильного доступа используйте VPN и публикуйте порты только на приватном интерфейсе. Если старый Caddy из предыдущей установки занимает порт 8788, сначала остановите его командой `docker compose stop caddy` в старом каталоге.
 
-Нужен VPS с SSH, Docker Engine и командой docker compose. Если вы запускали предыдущий комплект с Caddy, перед заменой файлов выполните в старой папке на VPS команду docker compose stop caddy. Это освободит порт 8788.
+## Первое развёртывание
 
-По HTTP снимки, отчёты и токены устройства передаются открытым текстом. Используйте адрес VPS в приватной сети или VPN. Для прямого подключения через интернет ограничьте входящие TCP-порты 8787 и 8788 публичным IP сети платы в межсетевом экране провайдера VPS. Фильтрация по IP ограничивает доступ, а шифрование обеспечивает VPN. Если используется приватный интерфейс VPS, укажите его IP в PAGER_BIND_IP в файле .env. Docker публикует порты напрямую, поэтому при фильтрации только через ufw учитывайте правила Docker.
+### 1. Настройте прошивку на VPS
 
-## 2. Подготовьте прошивку и отправьте сервер
+Распакуйте AI_Pager_VPS.zip рядом с папкой `ai-pager`, где лежит прошивка. В терминале компьютера откройте каталог `ai-pager-vps` и укажите IP вашего VPS:
 
-На компьютере распакуйте AI_Pager_VPS.zip рядом с уже распакованной папкой ai-pager из AI_Pager.zip. Выполните из новой папки:
+```bash
+python configure.py prepare 203.0.113.10 ../ai-pager/AI_Pager
+```
 
-    cd ai-pager-vps
-    python configure.py prepare 203.0.113.10 ../ai-pager/AI_Pager
+Замените `203.0.113.10` на реальный публичный IPv4 или DNS-адрес. Команда задаст в прошивке `http://IP_VPS:8787/ask` и создаст два согласованных токена для платы и сервера. Настройки прошивки получат резервные копии `*.before-vps`.
 
-Замените 203.0.113.10 на IPv4 или DNS-имя VPS. Команда запишет HTTP-адрес и токены в заголовки прошивки. Рядом с заголовками сохранятся копии *.before-vps. В папке ai-pager-vps появятся настройки Docker и ключи устройства. Повторный запуск использует те же токены, которые уже записаны в комплекте VPS.
+### 2. Скопируйте сервер на VPS
 
-Передайте на VPS файлы сервера и настройки по SSH. Замените user@VPS на имя пользователя и адрес вашего VPS. Используйте тот же SSH-аккаунт для копирования и запуска:
+Замените `user@203.0.113.10` своим SSH-пользователем и адресом VPS:
 
-    ssh user@VPS 'umask 077 && mkdir -p ~/ai-pager-vps'
-    scp -r .dockerignore .env compose.yaml Dockerfile server.py configure.py secrets logs user@VPS:ai-pager-vps/
+```bash
+ssh user@203.0.113.10 'umask 077 && mkdir -p ~/ai-pager-vps'
+scp -r .dockerignore .env compose.yaml Dockerfile server.py configure.py secrets logs user@203.0.113.10:ai-pager-vps/
+```
 
-Папку прошивки передавать не требуется. Если переносите старые отчёты, скопируйте нужные файлы из старого logs/ в новый logs/ до этой команды.
+На VPS установите Docker Engine и Docker Compose. В каталоге проекта задайте пользователя для контейнера и запустите сервер:
 
-## 3. Запустите тестовый режим
+```bash
+cd ~/ai-pager-vps
+chmod 700 secrets logs
+chmod 600 secrets/*
+export PAGER_UID="$(id -u)" PAGER_GID="$(id -g)"
+docker compose up -d --build
+docker compose logs -f pager
+```
 
-На VPS:
+По умолчанию выбран **рабочий режим**. Пока API-ключ не настроен, сервер не запустится и сообщит, что нужно проверить `secrets/api_key`.
 
-    cd ~/ai-pager-vps
-    chmod 700 secrets logs
-    chmod 600 secrets/*
-    export PAGER_UID="$(id -u)" PAGER_GID="$(id -g)"
-    docker compose up -d --build
-    docker compose logs -f
+### 3. Введите ключ и включите ответы модели
 
-Проверьте с компьютера, у которого есть доступ к портам VPS.
+На VPS в каталоге проекта выполните:
 
-    curl --fail http://203.0.113.10:8787/health
-    curl --fail http://203.0.113.10:8788/health
+```bash
+python3 configure.py api-key
+```
 
-Ожидаемые ответы — AI Pager OK · MOCK и AI Pager diagnostics OK. Если адреса недоступны, проверьте docker compose ps, IP VPS и входящие правила провайдера.
+Введите ключ RouterAI в скрытом приглашении. Эта команда записывает ключ и автоматически устанавливает `PAGER_MODE=live` и `PAGER_PROVIDER=routerai` в `.env`. Для OpenAI введите ключ командой:
 
-Загрузите обновлённую прошивку на USB-плату с вашего компьютера. В корне исходного проекта ai-pager замените порт на свой:
+```bash
+python3 configure.py api-key --provider openai
+```
 
-    arduino-cli compile --profile waveshare --upload --port /dev/ttyACM0 AI_Pager
+Пересоздайте контейнер, чтобы подключить новый ключ:
 
-Сделайте снимок и проверьте ответ «ТЕСТОВЫЙ РЕЖИМ». Затем откройте «Настройки → Отправить логи». На VPS должны появиться записи в logs/requests.jsonl и logs/pager-report.json.
+```bash
+docker compose up -d --force-recreate pager
+docker compose logs -f pager
+```
 
-## 4. Включите модель
+Для RouterAI сервер использует `google/gemini-3.8-flash`, для OpenAI — `gpt-4.1-mini`. Можно задать другую модель через `ROUTERAI_MODEL` или `OPENAI_MODEL` в `.env`. Никогда не отправляйте API-ключ в чат или GitHub.
 
-На VPS в папке проекта:
+### 4. Прошейте плату и проверьте ответ
 
-    python3 configure.py api-key
+Проверьте доступность адресов на компьютере:
 
-По умолчанию выбрана модель RouterAI. Вставьте ключ RouterAI в скрытое приглашение. Для OpenAI внесите в .env PAGER_PROVIDER=openai и введите ключ OpenAI. Установите в .env PAGER_MODE=live, затем выполните:
+```bash
+curl --fail http://203.0.113.10:8787/health
+curl --fail http://203.0.113.10:8788/health
+```
 
-    export PAGER_UID="$(id -u)" PAGER_GID="$(id -g)"
-    docker compose up -d --force-recreate pager
-    docker compose logs --tail=50 pager
+Первый ответ содержит название модели. Второй показывает, что сервер логов готов. Затем с компьютера, где находится прошивка, загрузите подготовленный скетч на ESP32. Подставьте имя своего USB-порта:
 
-При смене API-ключа повторите команду с --force-recreate, чтобы контейнер заново подключил файл секрета. Для отката к тесту задайте PAGER_MODE=mock и снова пересоздайте pager. Файлы в logs/ переживают перезапуск. Для команд Compose в новом SSH-сеансе повторите export из примеров.
+```bash
+arduino-cli compile --profile waveshare --upload --port /dev/ttyACM0 AI_Pager
+```
 
-Если адрес VPS меняется или нужен возврат на локальный сервер, обновите прошивку. Для возврата восстановите config.h и diagnostics_key.h из копий *.before-vps, перепрошейте плату и запустите локальный сервер из исходного проекта.
+На плате выберите «Распознать текст» или «Ответить на вопрос». Короткое нажатие фиксирует готовый кадр. Удержание BOOT примерно 0,7 секунды отправляет снимок. Ответ должен приходить от модели. Экран «ТЕСТОВЫЙ РЕЖИМ» появляется только если явно задан `PAGER_MODE=mock`.
 
-Документация по [установке Docker](https://docs.docker.com/engine/install/) и [публикации портов](https://docs.docker.com/engine/network/port-publishing/).
+## Обновление уже работающего VPS
+
+В корне локального репозитория выполните `git pull`, затем отправьте обновлённые серверные файлы по SSH:
+
+```bash
+scp .dockerignore .env compose.yaml Dockerfile server.py configure.py user@203.0.113.10:ai-pager-vps/
+```
+
+На VPS пересоберите контейнер. Если изменяли ключ, пересоздайте его после команды `python3 configure.py api-key`:
+
+```bash
+cd ~/ai-pager-vps
+export PAGER_UID="$(id -u)" PAGER_GID="$(id -g)"
+docker compose up -d --build --force-recreate pager
+docker compose logs --tail=100 pager
+```
+
+Для временной проверки можно поставить `PAGER_MODE=mock` в `.env` и выполнить `docker compose up -d --force-recreate pager`. Верните `PAGER_MODE=live` после проверки. Настроить поставщика или режим можно и через `.env`, затем пересоздать контейнер.
+
+Отчёты и время обработки фото сохраняются в `logs/pager-report.json` и `logs/requests.jsonl`. Смотрите последние записи так:
+
+```bash
+tail -f logs/requests.jsonl
+docker compose logs -f pager
+```
+
+При смене IP VPS выполните `configure.py prepare новый_IP ../ai-pager/AI_Pager`, заново скопируйте `secrets/` и сервер на VPS, прошейте плату и запустите контейнер с теми же токенами. При смене API-ключа достаточно заново выполнить `api-key` и пересоздать контейнер.
+
+Docker публикует порты через собственные правила сети, поэтому при настройке межсетевого экрана учитывайте [документацию Docker о публикации портов](https://docs.docker.com/engine/network/port-publishing/).
